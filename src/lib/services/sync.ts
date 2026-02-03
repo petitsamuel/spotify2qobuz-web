@@ -203,12 +203,16 @@ export class ProgressTracker {
   constructor(
     callback?: ProgressCallback,
     initialRecentMissing?: MissingTrack[],
-    getRateLimiterStats?: () => { currentDelay: number; rateLimitedCount: number }
+    getRateLimiterStats?: () => { currentDelay: number; rateLimitedCount: number },
+    initialPlaylistsSkipped?: number
   ) {
     this.callback = callback;
     this.getRateLimiterStats = getRateLimiterStats;
     if (initialRecentMissing) {
       this.recent_missing = initialRecentMissing.slice(-this.maxRecentMissing);
+    }
+    if (initialPlaylistsSkipped) {
+      this.playlists_skipped = initialPlaylistsSkipped;
     }
   }
 
@@ -292,7 +296,8 @@ export class AsyncSyncService {
     qobuzClient: QobuzClient,
     progressCallback?: ProgressCallback,
     cancellationChecker?: CancellationChecker,
-    initialRecentMissing?: MissingTrack[]
+    initialRecentMissing?: MissingTrack[],
+    initialPlaylistsSkipped?: number
   ) {
     this.spotifyClient = spotifyClient;
     this.qobuzClient = qobuzClient;
@@ -300,7 +305,8 @@ export class AsyncSyncService {
     this.progress = new ProgressTracker(
       progressCallback,
       initialRecentMissing,
-      () => qobuzClient.getRateLimiterStats()
+      () => qobuzClient.getRateLimiterStats(),
+      initialPlaylistsSkipped
     );
     this.checkCancelled = cancellationChecker;
   }
