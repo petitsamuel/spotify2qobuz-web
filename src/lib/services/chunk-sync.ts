@@ -65,9 +65,10 @@ export async function runSyncChunk(
   // Get cumulative stats from previous chunks
   const cumulativeStats = await getCumulativeStats(storage, migrationId);
 
-  // Retrieve existing recent_missing from previous chunk progress
+  // Retrieve existing progress state from previous chunk
   const existingTask = await storage.getActiveTask(taskId);
   const existingRecentMissing = (existingTask?.progress as { recent_missing?: MissingTrack[] } | null)?.recent_missing;
+  const existingPlaylistsSkipped = (existingTask?.progress as { playlists_skipped?: number } | null)?.playlists_skipped || 0;
 
   // Create cancellation checker that queries the database
   const checkCancelled = async (): Promise<boolean> => {
@@ -83,7 +84,8 @@ export async function runSyncChunk(
       await storage.updateTask(taskId, 'running', progress as unknown as Record<string, unknown>);
     },
     checkCancelled,
-    existingRecentMissing
+    existingRecentMissing,
+    existingPlaylistsSkipped
   );
 
   try {
