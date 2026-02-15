@@ -104,11 +104,11 @@ export class Storage {
   }
 
   /**
-   * Execute raw SQL (for migrations with multiple statements).
-   * Each statement is executed separately.
+   * Close the database connection pool.
+   * Call this when shutting down to release connections.
    */
-  private async sqlUnsafe(query: string): Promise<void> {
-    await this.pool.query(query);
+  async close(): Promise<void> {
+    await this.pool.end();
   }
 
   private getEncryptionKey(): string {

@@ -311,6 +311,10 @@ const migrations: Migration[] = [
 /**
  * Run all pending migrations.
  * Uses advisory locks to prevent concurrent migration runs.
+ *
+ * Note: We use a dedicated client (not pool.query) because PostgreSQL advisory
+ * locks are session-scoped. Using pool.query could distribute queries across
+ * different connections, breaking the lock guarantee.
  */
 export async function runMigrations(): Promise<void> {
   const databaseUrl = process.env.DATABASE_URL;
@@ -320,10 +324,11 @@ export async function runMigrations(): Promise<void> {
   }
 
   const pool = new Pool({ connectionString: databaseUrl });
+  const client = await pool.connect();
 
   try {
     // Create schema_versions table if it doesn't exist
-    await pool.query(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS schema_versions (
         version INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
@@ -334,20 +339,19 @@ export async function runMigrations(): Promise<void> {
     // Get advisory lock to prevent concurrent migrations
     // Using a fixed lock ID based on a hash of 'spotify2qobuz_migrations'
     const lockId = 1234567890;
-    const lockResult = await pool.query<{ acquired: boolean }>(
+    const lockResult = await client.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_lock($1) as acquired',
       [lockId]
     );
 
     if (!lockResult.rows[0]?.acquired) {
       logger.info('Another instance is running migrations, skipping');
-      await pool.end();
       return;
     }
 
     try {
       // Get current schema version
-      const versionResult = await pool.query(`
+      const versionResult = await client.query(`
         SELECT COALESCE(MAX(version), 0) as current_version FROM schema_versions
       `);
       const currentVersion = Number(versionResult.rows[0]?.current_version || 0);
@@ -369,10 +373,10 @@ export async function runMigrations(): Promise<void> {
 
         try {
           // Run the migration SQL (multi-statement)
-          await pool.query(migration.up);
+          await client.query(migration.up);
 
           // Record the migration
-          await pool.query(
+          await client.query(
             'INSERT INTO schema_versions (version, name) VALUES ($1, $2)',
             [migration.version, migration.name]
           );
@@ -387,12 +391,13 @@ export async function runMigrations(): Promise<void> {
       logger.info('All migrations completed successfully');
     } finally {
       // Release advisory lock
-      await pool.query('SELECT pg_advisory_unlock($1)', [lockId]);
+      await client.query('SELECT pg_advisory_unlock($1)', [lockId]);
     }
   } catch (error) {
     logger.error(`Migration runner failed: ${error}`);
     throw error;
   } finally {
+    client.release();
     await pool.end();
   }
 }
