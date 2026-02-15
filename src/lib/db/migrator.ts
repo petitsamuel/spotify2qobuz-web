@@ -2,10 +2,10 @@
  * Database migration runner.
  *
  * Uses versioned migrations with advisory locking for safe
- * multi-instance deployments on Vercel.
+ * multi-instance deployments.
  */
 
-import { neon } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import { logger } from '../logger';
 
 // Migration definition
@@ -311,6 +311,10 @@ const migrations: Migration[] = [
 /**
  * Run all pending migrations.
  * Uses advisory locks to prevent concurrent migration runs.
+ *
+ * Note: We use a dedicated client (not pool.query) because PostgreSQL advisory
+ * locks are session-scoped. Using pool.query could distribute queries across
+ * different connections, breaking the lock guarantee.
  */
 export async function runMigrations(): Promise<void> {
   const databaseUrl = process.env.DATABASE_URL;
@@ -319,34 +323,38 @@ export async function runMigrations(): Promise<void> {
     return;
   }
 
-  const sql = neon(databaseUrl);
+  const pool = new Pool({ connectionString: databaseUrl });
+  const client = await pool.connect();
 
   try {
     // Create schema_versions table if it doesn't exist
-    await sql`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS schema_versions (
         version INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
-    `;
+    `);
 
     // Get advisory lock to prevent concurrent migrations
     // Using a fixed lock ID based on a hash of 'spotify2qobuz_migrations'
     const lockId = 1234567890;
-    const lockResult = await sql`SELECT pg_try_advisory_lock(${lockId}) as acquired`;
+    const lockResult = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock($1) as acquired',
+      [lockId]
+    );
 
-    if (!lockResult[0]?.acquired) {
+    if (!lockResult.rows[0]?.acquired) {
       logger.info('Another instance is running migrations, skipping');
       return;
     }
 
     try {
       // Get current schema version
-      const versionResult = await sql`
+      const versionResult = await client.query(`
         SELECT COALESCE(MAX(version), 0) as current_version FROM schema_versions
-      `;
-      const currentVersion = Number(versionResult[0]?.current_version || 0);
+      `);
+      const currentVersion = Number(versionResult.rows[0]?.current_version || 0);
 
       logger.info(`Current schema version: ${currentVersion}`);
 
@@ -364,19 +372,20 @@ export async function runMigrations(): Promise<void> {
         logger.info(`Running migration ${migration.version}: ${migration.name}`);
 
         try {
-          // Run the migration SQL
-          // Note: neon serverless driver executes each statement atomically
-          // We use unsafe() for multi-statement migrations
-          await sql.unsafe(migration.up);
+          // Run the migration SQL atomically within a transaction
+          await client.query('BEGIN');
+          await client.query(migration.up);
 
           // Record the migration
-          await sql`
-            INSERT INTO schema_versions (version, name)
-            VALUES (${migration.version}, ${migration.name})
-          `;
+          await client.query(
+            'INSERT INTO schema_versions (version, name) VALUES ($1, $2)',
+            [migration.version, migration.name]
+          );
+          await client.query('COMMIT');
 
           logger.info(`Migration ${migration.version} completed successfully`);
         } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
           logger.error(`Migration ${migration.version} failed: ${error}`);
           throw error;
         }
@@ -385,11 +394,18 @@ export async function runMigrations(): Promise<void> {
       logger.info('All migrations completed successfully');
     } finally {
       // Release advisory lock
-      await sql`SELECT pg_advisory_unlock(${lockId})`;
+      await client.query('SELECT pg_advisory_unlock($1)', [lockId]);
     }
   } catch (error) {
     logger.error(`Migration runner failed: ${error}`);
     throw error;
+  } finally {
+    try {
+      client.release();
+    } catch (e) {
+      logger.error(`Failed to release client: ${e}`);
+    }
+    await pool.end();
   }
 }
 
@@ -402,16 +418,18 @@ export async function getSchemaVersion(): Promise<number> {
     return 0;
   }
 
-  const sql = neon(databaseUrl);
+  const pool = new Pool({ connectionString: databaseUrl });
 
   try {
-    const result = await sql`
+    const result = await pool.query(`
       SELECT COALESCE(MAX(version), 0) as current_version
       FROM schema_versions
-    `;
-    return Number(result[0]?.current_version || 0);
+    `);
+    return Number(result.rows[0]?.current_version || 0);
   } catch {
     // Table might not exist yet
     return 0;
+  } finally {
+    await pool.end();
   }
 }
