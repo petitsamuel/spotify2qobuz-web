@@ -29,6 +29,23 @@ SPOTIFY_CLIENT_ID=your-spotify-client-id
 SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
 ```
 
+**Database setup:**
+
+This app uses [Neon PostgreSQL](https://neon.tech) (free tier available). Create a project on Neon and copy the connection string - it will look like:
+```
+postgresql://username:password@ep-xxx-xxx-123456.us-east-2.aws.neon.tech/neondb?sslmode=require
+```
+
+**Generating an encryption key:**
+
+The encryption key is used to encrypt stored credentials (Spotify/Qobuz tokens) in the database. Generate one with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+Keep this key safe - if you lose it, users will need to re-authenticate.
+
 **Spotify App Setup:**
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 2. Click "Create App"
