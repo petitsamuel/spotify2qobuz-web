@@ -1,6 +1,6 @@
 /**
  * PostgreSQL storage for migration history and credentials.
- * Uses Neon serverless driver for Vercel deployment.
+ * Uses local PostgreSQL with the pg driver.
  *
  * PR Review fixes applied:
  * - OAuth state stored in database with TTL cleanup
@@ -8,7 +8,7 @@
  * - JSON parse returns null and logs corruption instead of empty object
  */
 
-import { neon } from '@neondatabase/serverless';
+import { Pool, QueryResultRow } from 'pg';
 import { encrypt, decrypt, generateEncryptionKey, DecryptionError } from '../crypto';
 import { logger } from '../logger';
 
@@ -73,11 +73,8 @@ export interface SyncedPlaylist {
   synced_at: string;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type SqlFunction = ReturnType<typeof neon>;
-
 export class Storage {
-  private sql: SqlFunction;
+  private pool: Pool;
   private encryptionKey: string;
 
   constructor(databaseUrl?: string) {
@@ -85,8 +82,33 @@ export class Storage {
     if (!url) {
       throw new Error('DATABASE_URL environment variable is required');
     }
-    this.sql = neon(url);
+    this.pool = new Pool({ connectionString: url });
     this.encryptionKey = this.getEncryptionKey();
+  }
+
+  /**
+   * Tagged template helper that mimics Neon's sql`` syntax.
+   * Converts template literals into parameterized queries for pg.
+   */
+  private async sql<T extends QueryResultRow = Record<string, unknown>>(
+    strings: TemplateStringsArray,
+    ...values: unknown[]
+  ): Promise<T[]> {
+    // Build parameterized query: replace ${value} with $1, $2, etc.
+    let query = strings[0];
+    for (let i = 0; i < values.length; i++) {
+      query += `$${i + 1}` + strings[i + 1];
+    }
+    const result = await this.pool.query<T>(query, values);
+    return result.rows;
+  }
+
+  /**
+   * Execute raw SQL (for migrations with multiple statements).
+   * Each statement is executed separately.
+   */
+  private async sqlUnsafe(query: string): Promise<void> {
+    await this.pool.query(query);
   }
 
   private getEncryptionKey(): string {
