@@ -24,7 +24,7 @@ Edit `.env` with your credentials:
 
 ```dotenv
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/spotify2qobuz
-ENCRYPTION_KEY=your-32-byte-hex-encryption-key-here
+ENCRYPTION_KEY=your-base64-encryption-key-here
 SPOTIFY_CLIENT_ID=your-spotify-client-id
 SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
 ```

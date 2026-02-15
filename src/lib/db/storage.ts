@@ -83,6 +83,10 @@ export class Storage {
       throw new Error('DATABASE_URL environment variable is required');
     }
     this.pool = new Pool({ connectionString: url });
+    // Handle pool errors to prevent unhandled 'error' events from crashing the process
+    this.pool.on('error', (err) => {
+      logger.error('Unexpected database pool error', { error: err.message });
+    });
     this.encryptionKey = this.getEncryptionKey();
   }
 

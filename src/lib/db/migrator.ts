@@ -372,7 +372,8 @@ export async function runMigrations(): Promise<void> {
         logger.info(`Running migration ${migration.version}: ${migration.name}`);
 
         try {
-          // Run the migration SQL (multi-statement)
+          // Run the migration SQL atomically within a transaction
+          await client.query('BEGIN');
           await client.query(migration.up);
 
           // Record the migration
@@ -380,9 +381,11 @@ export async function runMigrations(): Promise<void> {
             'INSERT INTO schema_versions (version, name) VALUES ($1, $2)',
             [migration.version, migration.name]
           );
+          await client.query('COMMIT');
 
           logger.info(`Migration ${migration.version} completed successfully`);
         } catch (error) {
+          await client.query('ROLLBACK').catch(() => {});
           logger.error(`Migration ${migration.version} failed: ${error}`);
           throw error;
         }
@@ -397,7 +400,11 @@ export async function runMigrations(): Promise<void> {
     logger.error(`Migration runner failed: ${error}`);
     throw error;
   } finally {
-    client.release();
+    try {
+      client.release();
+    } catch (e) {
+      logger.error(`Failed to release client: ${e}`);
+    }
     await pool.end();
   }
 }
